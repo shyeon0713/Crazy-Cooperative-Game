@@ -279,6 +279,13 @@ namespace Heist
             float w = Game.Width, h = Game.Height, hw = w / 2, hh = h / 2;
             var game = Game.I;
 
+            // 4분할 화면
+            void Screen4(Camera cam, float x, float y) => GUI.DrawTexture(new Rect(x, y, hw, hh), cam.targetTexture, ScaleMode.StretchToFill, false);
+            Screen4(driveCam, 0, 0);
+            Screen4(attackCam, hw, 0);
+            Screen4(mapCam, 0, hh);
+            Screen4(repairCam, hw, hh);
+
             // 분할선
             Game.Fill(new Rect(hw - 2, 0, 4, h), Color.black);
             Game.Fill(new Rect(0, hh - 2, w, 4), Color.black);
@@ -315,7 +322,7 @@ namespace Heist
             Game.Label(hw + 110, hh + 24, $"수리  {mechanics}", Color.white, 22);
             Game.Label(w - 130, hh + 24, $"차 상태 {game.CarHealth:0}%", game.CarHealth < 35 ? Color.red : Color.green, 22);
             for (int i = 0; i < PartCount; i++)
-                if (Game.ToGUI(repairCam, partViews[i].transform.position + Vector3.up, out var p))
+                if (Game.ToGUI(repairCam, partViews[i].transform.position + Vector3.up, new Rect(hw, hh, hw, hh), out var p))
                     Game.Label(p.x, p.y, PartNames[i] + (Broken[i] ? "\n<b>고장</b>" : ""), Broken[i] ? Color.red : Color.white, 16, 160);
             for (int k = 0; k < Mechanics.Count; k++)
             {
@@ -334,15 +341,16 @@ namespace Heist
             string inv = "";
             for (int i = 0; i < items.Length; i++)
                 if (items[i] > 0) inv += $"{Tables.Items[i].Name} x{items[i]}   ";
-            if (inv != "") Game.Label(hw, hh + 20, inv, Color.yellow, 18, 800);
+            if (inv != "") Game.Label(hw / 2, h - 24, inv, Color.yellow, 18, 800);
             if (toastTime > 0) Game.Label(hw, hh - 14, toast, Color.cyan, 26, 900);
         }
 
         void DrawMap()
         {
+            var area = new Rect(0, Game.Height / 2, Game.Width / 2, Game.Height / 2);
             void Mark(Vector3 world, string text, Color color, int size)
             {
-                if (Game.ToGUI(mapCam, world, out var p)) Game.Label(p.x, p.y, text, color, size, 120);
+                if (Game.ToGUI(mapCam, world, area, out var p)) Game.Label(p.x, p.y, text, color, size, 120);
             }
 
             if (routeTime > 0 || Game.I.HasIntel)
@@ -357,7 +365,7 @@ namespace Heist
             foreach (var p in Police) Mark(p.T.position, "●", p.Stun > 0 ? Color.gray : Color.red, 26);
             if (ping.HasValue) Mark(ping.Value, "✕", Color.cyan, 30);
 
-            if (Game.ToGUI(mapCam, Car.position, out var car))
+            if (Game.ToGUI(mapCam, Car.position, area, out var car))
             {
                 var old = GUI.matrix;
                 var pivot = car * Game.Scale;

@@ -13,6 +13,7 @@ namespace Heist
         public Transform Root;
         public abstract void Tick(float dt);
         public abstract void DrawGUI();
+        public virtual void Dispose() { }
     }
 
     /// <summary>일주일 진행 흐름과 메뉴. 씬 설정 없이 Play만 누르면 시작된다.</summary>
@@ -107,9 +108,13 @@ namespace Heist
 
         void SetStage(Stage stage)
         {
-            if (Current != null) Destroy(Current.Root.gameObject);
+            if (Current != null)
+            {
+                Current.Dispose();
+                Destroy(Current.Root.gameObject);
+            }
             Current = stage;
-            menuCam.enabled = stage == null || stage is ChaseStage;
+            menuCam.enabled = !(stage is BankStage); // 추격전은 4분할 텍스처를 GUI로 그리므로 바탕 카메라가 필요
         }
 
         // ---------- 흐름 ----------
@@ -265,12 +270,12 @@ namespace Heist
         public static float Width => Screen.width / Scale;
         public const float Height = 900f;
 
-        /// <summary>월드 좌표를 GUI 좌표로. 카메라 뒤면 false.</summary>
-        public static bool ToGUI(Camera cam, Vector3 world, out Vector2 gui)
+        /// <summary>cam이 area(GUI 좌표)에 그려질 때 월드 좌표의 GUI 위치. 화면 밖이면 false.</summary>
+        public static bool ToGUI(Camera cam, Vector3 world, Rect area, out Vector2 gui)
         {
-            var s = cam.WorldToScreenPoint(world);
-            gui = new Vector2(s.x, Screen.height - s.y) / Scale;
-            return s.z > 0 && cam.pixelRect.Contains(s);
+            var v = cam.WorldToViewportPoint(world);
+            gui = new Vector2(area.x + v.x * area.width, area.y + (1 - v.y) * area.height);
+            return v.z > 0 && area.Contains(gui);
         }
 
         public static void Label(float x, float y, string text, Color color, int size = 20, float w = 400)

@@ -368,7 +368,7 @@ namespace Heist
 
         void Tag(Vector3 world, string text, Color color)
         {
-            if (Game.ToGUI(cam, world, out var p)) Game.Label(p.x, p.y, text, color, 16, 200);
+            if (Game.ToGUI(cam, world, new Rect(0, 0, Game.Width, Game.Height), out var p)) Game.Label(p.x, p.y, text, color, 16, 200);
         }
     }
 }

@@ -50,10 +50,10 @@ namespace Heist
             int police = Game.I.HasIntel ? 2 : 3;
             for (int i = 0; i < police; i++) AddPolice();
 
-            driveCam = View("DriveCamera", new Rect(0, 0.5f, 0.5f, 0.5f));
-            attackCam = View("AttackCamera", new Rect(0.5f, 0.5f, 0.5f, 0.5f));
-            mapCam = View("MapCamera", new Rect(0, 0, 0.5f, 0.5f));
-            repairCam = View("RepairCamera", new Rect(0.5f, 0, 0.5f, 0.5f));
+            driveCam = View("DriveCamera");
+            attackCam = View("AttackCamera");
+            mapCam = View("MapCamera");
+            repairCam = View("RepairCamera");
             attackCam.fieldOfView = 70;
             mapCam.orthographic = true;
             mapCam.backgroundColor = new Color(0.05f, 0.08f, 0.12f);
@@ -64,11 +64,22 @@ namespace Heist
             UpdateCameras(1f);
         }
 
-        Camera View(string name, Rect rect)
+        // 카메라 viewport 분할은 URP 빌드에서 HUD를 덮어써서, 텍스처에 그린 뒤 GUI로 배치한다.
+        Camera View(string name)
         {
             var cam = Build.Cam(Root, name, new Color(0.5f, 0.7f, 0.9f));
-            cam.rect = rect;
+            cam.targetTexture = new RenderTexture(Screen.width / 2, Screen.height / 2, 24);
             return cam;
+        }
+
+        public override void Dispose()
+        {
+            foreach (var cam in new[] { driveCam, attackCam, mapCam, repairCam })
+            {
+                var texture = cam.targetTexture;
+                cam.targetTexture = null;
+                Object.Destroy(texture);
+            }
         }
 
         void BuildCity()
