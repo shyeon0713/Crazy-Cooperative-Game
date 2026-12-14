@@ -39,11 +39,7 @@ namespace Heist
             new Color(1f, 0.75f, 0.1f), new Color(0.75f, 0.3f, 0.9f), new Color(0.1f, 0.85f, 0.85f),
         };
 
-        static readonly Vector3 CarPos = new Vector3(0, 0, -19);
-        static readonly Vector3 VaultDoorPos = new Vector3(10, 3, 9.5f);
-        const float CarZone = 5f;
         const float VaultTime = 6f;
-        const float UpperY = 3f;
 
         public readonly List<Thief> Thieves = new List<Thief>();
         public readonly List<Loot> Floor = new List<Loot>();
@@ -52,8 +48,11 @@ namespace Heist
         public float VaultProgress;
         public bool VaultOpen => VaultProgress >= VaultTime;
 
+        public readonly BankMap Map;
         readonly Camera cam;
-        Transform vaultDoor;
+        readonly BankHud hud;
+        readonly UiPool tags;
+        readonly Color timerColor;
         float leaveHold;
         string toast = "돈을 차로 옮기세요!";
         float toastTime = 4;
@@ -61,7 +60,9 @@ namespace Heist
         public BankStage(int players)
         {
             Root = new GameObject("BankStage").transform;
-            BuildMap();
+            // 맵은 프리팹(BankMap). 판마다 새로 복제해서 금고 문 등이 원래대로 돌아온다.
+            Map = Object.Instantiate(Game.I.BankTemplate, Root);
+            Map.gameObject.SetActive(true);
             SpawnLoot();
             SpawnCustomers();
             for (int i = 0; i < players; i++) Thieves.Add(SpawnThief(i));
@@ -69,101 +70,20 @@ namespace Heist
             cam = Build.Cam(Root, "TopViewCamera", new Color(0.55f, 0.55f, 0.55f));
             cam.fieldOfView = 40;
             cam.transform.rotation = Quaternion.Euler(68, 0, 0);
-            cam.transform.position = new Vector3(0, 0, -4) - cam.transform.forward * 56;
+            cam.transform.position = Map.transform.position + new Vector3(0, 0, -4) - cam.transform.forward * 56;
+
+            hud = Game.I.UI.bank;
+            HeistUI.Show(hud, true);
+            tags = new UiPool(hud.tagTemplate, hud.tagArea);
+            if (hud.timer != null) timerColor = hud.timer.color;
         }
 
-        // ---------- 맵 ----------
-
-        void BuildMap()
-        {
-            var floor = new Color(0.72f, 0.7f, 0.66f);
-            var wood = new Color(0.62f, 0.4f, 0.22f);
-            var wall = new Color(0.45f, 0.28f, 0.16f);
-            var white = new Color(0.92f, 0.92f, 0.9f);
-
-            Build.Box(Root, new Vector3(0, -0.5f, -4), new Vector3(52, 1, 40), new Color(0.3f, 0.32f, 0.35f), true); // 바깥 바닥
-            Build.Box(Root, new Vector3(0, -0.49f, 0), new Vector3(40, 1, 28), floor, true);
-
-            // 외벽 (아래쪽 가운데가 출입구)
-            Wall(new Vector3(-20, 2, 0), new Vector3(0.6f, 4, 28), wall);
-            Wall(new Vector3(20, 2, 0), new Vector3(0.6f, 4, 28), wall);
-            Wall(new Vector3(0, 2.5f, 14), new Vector3(40, 5, 0.6f), wall);
-            Wall(new Vector3(-11.75f, 0.6f, -14), new Vector3(16.5f, 1.2f, 0.6f), wall);
-            Wall(new Vector3(11.75f, 0.6f, -14), new Vector3(16.5f, 1.2f, 0.6f), wall);
-            // 바깥 인도 경계
-            Wall(new Vector3(-26, 0.5f, -4), new Vector3(0.6f, 2, 40), wall);
-            Wall(new Vector3(26, 0.5f, -4), new Vector3(0.6f, 2, 40), wall);
-            Wall(new Vector3(0, 0.5f, -24), new Vector3(52, 2, 0.6f), wall);
-            Wall(new Vector3(-23, 0.5f, 14), new Vector3(6, 2, 0.6f), wall);
-            Wall(new Vector3(23, 0.5f, 14), new Vector3(6, 2, 0.6f), wall);
-
-            // 2층 (뒤쪽 단)과 계단
-            Build.Box(Root, new Vector3(0, UpperY / 2, 10), new Vector3(39.4f, UpperY, 8), new Color(0.82f, 0.74f, 0.62f), true);
-            var slope = Quaternion.Euler(-Mathf.Atan2(UpperY, 6f) * Mathf.Rad2Deg, 0, 0);
-            var ramp = Build.Box(Root, new Vector3(0, UpperY / 2, 3) - slope * Vector3.up * 0.25f,
-                new Vector3(5, 0.5f, Mathf.Sqrt(36 + UpperY * UpperY)), wood, true);
-            ramp.transform.localRotation = slope;
-            Wall(new Vector3(-11.25f, UpperY + 0.5f, 6.15f), new Vector3(17.5f, 1, 0.3f), wall); // 난간
-            Wall(new Vector3(11.25f, UpperY + 0.5f, 6.15f), new Vector3(17.5f, 1, 0.3f), wall);
-
-            // VIP룸 (2층 왼쪽)
-            var vip = new Color(0.15f, 0.13f, 0.13f);
-            Wall(new Vector3(-10, UpperY + 1, 12.5f), new Vector3(0.3f, 2, 3), vip);
-            Wall(new Vector3(-10, UpperY + 1, 7.25f), new Vector3(0.3f, 2, 2), vip);
-            Build.Box(Root, new Vector3(-16, UpperY + 0.5f, 12.8f), new Vector3(4, 1, 1.4f), new Color(0.55f, 0.25f, 0.12f), true);
-            // 사무 공간 (2층 가운데)
-            foreach (float x in new[] { -5f, 0f, 5f }) Desk(new Vector3(x, UpperY, 12), wood);
-            // 금고 (2층 오른쪽)
-            var steel = new Color(0.6f, 0.62f, 0.65f);
-            Wall(new Vector3(10, UpperY + 1.25f, 12.5f), new Vector3(0.6f, 2.5f, 3), white);
-            Wall(new Vector3(10, UpperY + 1.25f, 7), new Vector3(0.6f, 2.5f, 2), white);
-            vaultDoor = Build.Box(Root, VaultDoorPos + Vector3.up * 1.25f, new Vector3(0.5f, 2.5f, 3), steel, true).transform;
-            for (int i = 0; i < 6; i++)
-                Build.Box(Root, new Vector3(12 + i * 1.3f, UpperY + 0.9f, 13.3f), new Vector3(1.2f, 1.8f, 0.6f), steel, true);
-
-            // 상담 창구 2열 (1층 왼쪽)
-            foreach (float x in new[] { -15f, -8f })
-                for (float z = -9; z <= 3; z += 3)
-                {
-                    Desk(new Vector3(x, 0, z), wood);
-                    Build.Box(Root, new Vector3(x, 0.8f, z + 1.3f), new Vector3(2.6f, 1.6f, 0.2f), wood, true);
-                }
-
-            // INFORMATION 데스크
-            for (int i = 0; i < 8; i++)
-            {
-                if (i == 2) continue; // 직원 출입구
-                var r = Quaternion.Euler(0, i * 45, 0);
-                var seg = Build.Box(Root, new Vector3(10, 0.6f, -2) + r * new Vector3(0, 0, 3.2f), new Vector3(2.8f, 1.2f, 0.7f), white, true);
-                seg.transform.localRotation = r;
-            }
-
-            // 직원 책상 (1층 아래)
-            foreach (float x in new[] { 7f, 10.2f, 13.4f }) Desk(new Vector3(x, 0, -10), wood);
-
-            // 도주 차량
-            Build.Box(Root, CarPos + Vector3.up * 0.02f, new Vector3(CarZone * 2, 0.04f, CarZone * 1.4f), new Color(0.25f, 0.55f, 0.3f));
-            Build.Car(Root, CarPos, new Color(0.95f, 0.55f, 0.05f)).localRotation = Quaternion.Euler(0, 90, 0);
-        }
-
-        void Wall(Vector3 pos, Vector3 size, Color color) => Build.Box(Root, pos, size, color, true);
-
-        void Desk(Vector3 pos, Color color) => Build.Box(Root, pos + Vector3.up * 0.5f, new Vector3(2.6f, 1, 1.2f), color, true);
+        // ---------- 스폰 ----------
 
         void SpawnLoot()
         {
-            // 돈다발: 창구·책상 주변
-            foreach (float x in new[] { -15f, -8f })
-                for (float z = -9; z <= 3; z += 3)
-                {
-                    AddLoot(LootType.Cash, new Vector3(x - 0.7f, 0, z - 1.1f));
-                    AddLoot(LootType.Cash, new Vector3(x + 0.7f, 0, z - 1.1f));
-                }
-            foreach (float x in new[] { 7f, 10.2f, 13.4f }) AddLoot(LootType.Cash, new Vector3(x, 0, -8.7f));
-            foreach (float x in new[] { -5f, 0f, 5f }) AddLoot(LootType.Cash, new Vector3(x, UpperY, 10.6f));
-            for (int i = 0; i < 4; i++) AddLoot(LootType.Cash, new Vector3(9 + i * 0.7f, 0, -2));
-            // 금괴: 금고 안
-            for (int i = 0; i < 12; i++) AddLoot(LootType.Gold, new Vector3(13 + i % 4 * 1.6f, UpperY, 7.8f + i / 4 * 1.8f));
+            foreach (Transform spot in Map.cashSpawns) AddLoot(LootType.Cash, spot.position);
+            foreach (Transform spot in Map.goldSpawns) AddLoot(LootType.Gold, spot.position);
         }
 
         Loot AddLoot(LootType type, Vector3 pos, ItemType item = 0)
@@ -181,15 +101,9 @@ namespace Heist
         void SpawnCustomers()
         {
             var spots = new List<Vector3>();
-            foreach (float x in new[] { -17.5f, -11.5f, -5f })
-                for (float z = -9; z <= 3; z += 4) spots.Add(new Vector3(x, 0, z));
-            spots.AddRange(new[]
-            {
-                new Vector3(4, 0, -6), new Vector3(16, 0, -2), new Vector3(15, 0, 3), new Vector3(5, 0, 2),
-                new Vector3(-16, UpperY, 9), new Vector3(-12, UpperY, 11), new Vector3(2, UpperY, 9),
-            });
+            foreach (Transform spot in Map.customerSpawns) spots.Add(spot.position);
 
-            int count = Random.Range(8, 11);
+            int count = Mathf.Min(Random.Range(8, 11), spots.Count);
             for (int i = 0; i < count; i++)
             {
                 int s = Random.Range(0, spots.Count);
@@ -204,7 +118,8 @@ namespace Heist
 
         Thief SpawnThief(int i)
         {
-            var t = Build.Node(Root, "P" + (i + 1), new Vector3(-3.75f + i * 1.5f, 0.1f, -16));
+            var spawn = Map.playerSpawns.GetChild(i % Map.playerSpawns.childCount).position;
+            var t = Build.Node(Root, "P" + (i + 1), spawn + Vector3.up * 0.1f);
             Build.Shape(PrimitiveType.Capsule, t, Vector3.up * 0.9f, new Vector3(0.9f, 0.9f, 0.9f), PlayerColors[i]);
             Build.Box(t, new Vector3(0, 1.45f, 0.4f), new Vector3(0.6f, 0.2f, 0.2f), Color.black); // 복면
             var cc = t.gameObject.AddComponent<CharacterController>();
@@ -235,10 +150,11 @@ namespace Heist
             if (TimeLeft <= 0 || leaveHold > 1.2f) Game.I.EndBank(inCar);
         }
 
-        static bool InCar(Thief t)
+        bool InCar(Thief t)
         {
-            var d = t.Body.transform.position - CarPos;
-            return Mathf.Abs(d.x) <= CarZone && Mathf.Abs(d.z) <= CarZone * 0.7f + 0.5f;
+            var d = t.Body.transform.position - Map.carZone.position;
+            var size = Map.carZone.lossyScale;
+            return Mathf.Abs(d.x) <= size.x / 2 && Mathf.Abs(d.z) <= size.z / 2 + 0.5f;
         }
 
         static bool Near(Vector3 a, Vector3 b, float range)
@@ -278,12 +194,12 @@ namespace Heist
                 if (pad.A || pad.BDown) return;
             }
 
-            if (!VaultOpen && Near(pos, VaultDoorPos, 3f) && pad.A)
+            if (!VaultOpen && Near(pos, Map.vaultDoor.position, 3f) && pad.A)
             {
                 VaultProgress += dt; // 여럿이 붙으면 더 빨리 열린다
                 if (VaultOpen)
                 {
-                    Object.Destroy(vaultDoor.gameObject);
+                    Object.Destroy(Map.vaultDoor.gameObject);
                     Toast("금고가 열렸다!");
                 }
                 return;
@@ -298,7 +214,6 @@ namespace Heist
             if (knockOut) c.T.rotation = Quaternion.Euler(0, 0, 90);
             else c.T.localScale = new Vector3(1, 0.6f, 1);
             var drop = c.T.position;
-            drop.y = drop.y > 1.5f ? UpperY : 0;
             var item = AddLoot(LootType.Item, drop + new Vector3(0, 0, -0.9f), c.Def.Item);
             Toast($"{c.Def.Name}에게서 {Tables.Items[(int)item.Item].Name} 획득! 차로 옮기세요.");
         }
@@ -339,20 +254,18 @@ namespace Heist
 
         // ---------- HUD ----------
 
-        public override void DrawGUI()
+        public override void UpdateUI()
         {
-            float cx = Game.Width / 2;
-            var urgent = TimeLeft < 20 ? Color.red : Color.white;
-            Game.Label(cx, 40, $"{(int)TimeLeft / 60}:{(int)TimeLeft % 60:00}", urgent, 52);
-            Game.Label(150, 40, $"차에 실은 돈\n{Game.I.CarLoot:N0}원", Color.yellow, 24);
-            Game.Label(Game.Width - 170, 40, $"아이템 {Game.I.Items.Count}개", Color.white, 24);
-            if (toastTime > 0) Game.Label(cx, 100, toast, Color.cyan, 24, 900);
-            Game.Label(cx, Game.Height - 24, "A: 줍기 / 협박(길게) / 금고 열기(길게)    B: 기절시키기    전원 탑승 후 B 길게: 먼저 출발", Color.white, 18, 1200);
+            HeistUI.Set(hud.timer, $"{(int)TimeLeft / 60}:{(int)TimeLeft % 60:00}");
+            if (hud.timer != null) hud.timer.color = TimeLeft < 20 ? Color.red : timerColor;
+            HeistUI.Set(hud.money, $"차에 실은 돈\n{Game.I.CarLoot:N0}원");
+            HeistUI.Set(hud.itemCount, $"아이템 {Game.I.Items.Count}개");
+            HeistUI.Set(hud.toast, toastTime > 0 ? toast : "");
 
-            Tag(CarPos + Vector3.up * 3, "도주 차량", Color.green);
-            Tag(new Vector3(10, 2.5f, -2), "INFORMATION", Color.white);
-            Tag(new Vector3(-15, UpperY + 2.5f, 10), "VIP룸", Color.white);
-            Tag(new Vector3(15, UpperY + 3, 10), VaultOpen ? "금고내부" : $"금고 {VaultProgress / VaultTime * 100:0}%", Color.yellow);
+            Tag(Map.carZone.position + Vector3.up * 3, "도주 차량", Color.green);
+            Tag(Map.infoLabel.position, "INFORMATION", Color.white);
+            Tag(Map.vipLabel.position, "VIP룸", Color.white);
+            Tag(Map.vaultLabel.position, VaultOpen ? "금고내부" : $"금고 {VaultProgress / VaultTime * 100:0}%", Color.yellow);
 
             foreach (var c in Customers)
                 if (!c.Done)
@@ -364,11 +277,23 @@ namespace Heist
                 string bag = t.Bag.Count > 0 ? $" [{t.Weight}/{Cfg.CarryCapacity}]" : "";
                 Tag(t.Body.transform.position + Vector3.up * 1.2f, $"P{i + 1}{bag}{(i == PlayerInputs.Solo ? " ▼" : "")}", Color.white);
             }
+            tags.End();
+        }
+
+        public override void Dispose()
+        {
+            tags.Clear();
+            HeistUI.Show(hud, false);
         }
 
         void Tag(Vector3 world, string text, Color color)
         {
-            if (Game.ToGUI(cam, world, new Rect(0, 0, Game.Width, Game.Height), out var p)) Game.Label(p.x, p.y, text, color, 16, 200);
+            if (!HeistUI.Viewport(cam, world, out var point)) return;
+            var tag = tags.Next();
+            if (tag == null) return;
+            HeistUI.Place(tag, point);
+            HeistUI.SetChild(tag, text);
+            HeistUI.Tint(tag, color);
         }
     }
 }

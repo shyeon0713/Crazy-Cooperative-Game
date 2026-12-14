@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Heist
 {
@@ -274,111 +275,176 @@ namespace Heist
 
         // ---------- HUD ----------
 
-        public override void DrawGUI()
+        UiPool crosshairs, routeDots, policeMarks;
+
+        static RectTransform Layer(RawImage view, string name)
         {
-            float w = Game.Width, h = Game.Height, hw = w / 2, hh = h / 2;
-            var game = Game.I;
-
-            // 4분할 화면
-            void Screen4(Camera cam, float x, float y) => GUI.DrawTexture(new Rect(x, y, hw, hh), cam.targetTexture, ScaleMode.StretchToFill, false);
-            Screen4(driveCam, 0, 0);
-            Screen4(attackCam, hw, 0);
-            Screen4(mapCam, 0, hh);
-            Screen4(repairCam, hw, hh);
-
-            // 분할선
-            Game.Fill(new Rect(hw - 2, 0, 4, h), Color.black);
-            Game.Fill(new Rect(0, hh - 2, w, 4), Color.black);
-
-            string Solo(int p) => $"P{p + 1}{(p == PlayerInputs.Solo ? " ▼" : "")}";
-            string gunners = "", mechanics = "";
-            foreach (var g in Gunners) gunners += Solo(g.Player) + " ";
-            foreach (var m in Mechanics) mechanics += Solo(m.Player) + " ";
-
-            // 운전 (좌상)
-            Game.Label(110, 24, $"운전  {Solo(driver)}", Color.white, 22);
-            Game.Label(110, hh - 40, $"{Mathf.Abs(Speed) * 4:0} km/h", Color.white, 30);
-            Game.Label(hw - 120, 24, $"추격 경찰 {Police.Count}대", Police.Count > 0 ? Color.red : Color.green, 22);
-            if (FlatTires > 0 || EngineBroken)
-                Game.Label(hw / 2, hh - 40, EngineBroken ? "엔진 손상! 감속" : "타이어 펑크! 감속", Color.red, 22);
-
-            // 공격 (우상)
-            Game.Label(hw + 110, 24, $"공격  {gunners}", Color.white, 22);
-            foreach (var g in Gunners)
-            {
-                var c = BankStage.PlayerColors[g.Player];
-                float x = hw + g.Aim.x * hw, y = hh - g.Aim.y * hh;
-                Game.Fill(new Rect(x - 18, y - 2, 36, 4), c);
-                Game.Fill(new Rect(x - 2, y - 18, 4, 36), c);
-                Game.Label(x, y + 30, g.Ammo > 0 ? g.Ammo.ToString() : "장전 중", c, 18, 120);
-            }
-            if (Shielding) Game.Label(hw * 1.5f, hh - 30, "방어 중 (피해 감소)", Color.cyan, 22);
-
-            // 지도 (좌하)
-            DrawMap();
-            Game.Label(110, hh + 24, $"지도  {Solo(navigator)}", Color.white, 22);
-
-            // 수리 (우하)
-            Game.Label(hw + 110, hh + 24, $"수리  {mechanics}", Color.white, 22);
-            Game.Label(w - 130, hh + 24, $"차 상태 {game.CarHealth:0}%", game.CarHealth < 35 ? Color.red : Color.green, 22);
-            for (int i = 0; i < PartCount; i++)
-                if (Game.ToGUI(repairCam, partViews[i].transform.position + Vector3.up, new Rect(hw, hh, hw, hh), out var p))
-                    Game.Label(p.x, p.y, PartNames[i] + (Broken[i] ? "\n<b>고장</b>" : ""), Broken[i] ? Color.red : Color.white, 16, 160);
-            for (int k = 0; k < Mechanics.Count; k++)
-            {
-                var m = Mechanics[k];
-                var c = BankStage.PlayerColors[m.Player];
-                var bar = new Rect(hw + 30 + k * (hw / 2), h - 50, hw / 2 - 60, 22);
-                Game.Fill(bar, new Color(0, 0, 0, 0.7f));
-                Game.Fill(new Rect(bar.x + bar.width * ZoneLo, bar.y, bar.width * (ZoneHi - ZoneLo), bar.height), new Color(0.2f, 0.8f, 0.3f));
-                Game.Fill(new Rect(bar.x + bar.width * m.Gauge - 3, bar.y - 6, 6, bar.height + 12), c);
-                Game.Label(bar.center.x, bar.y - 24, $"{Solo(m.Player)}: {PartNames[m.Part]} {m.Progress:0}/3", c, 18);
-            }
-
-            // 공통: 아이템과 알림
-            var items = new int[Tables.Items.Length];
-            foreach (var it in game.Items) items[(int)it]++;
-            string inv = "";
-            for (int i = 0; i < items.Length; i++)
-                if (items[i] > 0) inv += $"{Tables.Items[i].Name} x{items[i]}   ";
-            if (inv != "") Game.Label(hw / 2, h - 24, inv, Color.yellow, 18, 800);
-            if (toastTime > 0) Game.Label(hw, hh - 14, toast, Color.cyan, 26, 900);
+            if (view == null) return null;
+            var layer = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+            layer.SetParent(view.transform, false);
+            layer.anchorMin = Vector2.zero;
+            layer.anchorMax = Vector2.one;
+            layer.offsetMin = layer.offsetMax = Vector2.zero;
+            return layer;
         }
 
-        void DrawMap()
+        static void Adopt(Component child, Component parent)
         {
-            var area = new Rect(0, Game.Height / 2, Game.Width / 2, Game.Height / 2);
-            void Mark(Vector3 world, string text, Color color, int size)
+            if (child != null && parent != null) child.transform.SetParent(parent.transform, false);
+        }
+
+        readonly List<GameObject> layers = new List<GameObject>();
+
+        void SetupHud()
+        {
+            // 지도는 겹치는 순서가 중요해서 층을 만든다: 길 < 경찰 < 아지트·표시·차·커서
+            var route = Layer(hud.mapView, "RouteLayer");
+            var police = Layer(hud.mapView, "PoliceLayer");
+            var shots = Layer(hud.attackView, "AimLayer");
+            foreach (var layer in new[] { route, police, shots })
+                if (layer != null) layers.Add(layer.gameObject);
+            crosshairs = new UiPool(hud.crosshairTemplate, shots);
+            routeDots = new UiPool(hud.routeDotTemplate, route);
+            policeMarks = new UiPool(hud.policeTemplate, police);
+
+            foreach (var mark in new[] { hud.hideoutMarker, hud.pingMarker, hud.carMarker, hud.cursor })
             {
-                if (Game.ToGUI(mapCam, world, area, out var p)) Game.Label(p.x, p.y, text, color, size, 120);
+                Adopt(mark, hud.mapView);
+                if (mark != null) mark.SetAsLastSibling();
             }
+            foreach (var label in hud.partLabels) Adopt(label, hud.repairView);
+        }
+
+        void ClearHud()
+        {
+            crosshairs.Clear();
+            routeDots.Clear();
+            policeMarks.Clear();
+            foreach (var layer in layers) Object.Destroy(layer);
+            HeistUI.Show(hud, false);
+        }
+
+        static string Who(int player) => $"P{player + 1}{(player == PlayerInputs.Solo ? " ▼" : "")}";
+
+        public override void UpdateUI()
+        {
+            var game = Game.I;
+
+            // 운전
+            HeistUI.Set(hud.driverTitle, $"운전  {Who(driver)}");
+            HeistUI.Set(hud.speed, $"{Mathf.Abs(Speed) * 4:0} km/h");
+            HeistUI.Set(hud.policeCount, $"추격 경찰 {Police.Count}대");
+            if (hud.policeCount != null) hud.policeCount.color = Police.Count > 0 ? Color.red : Color.green;
+            HeistUI.Set(hud.carWarning, EngineBroken ? "엔진 손상! 감속" : FlatTires > 0 ? "타이어 펑크! 감속" : "");
+
+            // 공격
+            string gunners = "";
+            foreach (var g in Gunners)
+            {
+                gunners += Who(g.Player) + " ";
+                var cross = crosshairs.Next();
+                if (cross == null) continue;
+                HeistUI.Place(cross, g.Aim);
+                HeistUI.Tint(cross, BankStage.PlayerColors[g.Player]);
+                HeistUI.SetChild(cross, g.Ammo > 0 ? g.Ammo.ToString() : "장전 중");
+            }
+            crosshairs.End();
+            HeistUI.Set(hud.gunnerTitle, $"공격  {gunners}");
+            HeistUI.Show(hud.shieldIcon, Shielding);
+
+            UpdateMap();
+            UpdateRepair();
+
+            // 공통
+            var counts = new int[Tables.Items.Length];
+            foreach (var item in game.Items) counts[(int)item]++;
+            string inventory = "";
+            for (int i = 0; i < counts.Length; i++)
+                if (counts[i] > 0) inventory += $"{Tables.Items[i].Name} x{counts[i]}   ";
+            HeistUI.Set(hud.items, inventory);
+            HeistUI.Set(hud.toast, toastTime > 0 ? toast : "");
+        }
+
+        void UpdateMap()
+        {
+            HeistUI.Set(hud.mapTitle, $"지도  {Who(navigator)}");
 
             if (routeTime > 0 || Game.I.HasIntel)
             {
                 var path = Route(true);
                 for (int i = 0; i + 1 < path.Count; i++)
                     for (int s = 0; s < 4; s++)
-                        Mark(Vector3.Lerp(NodePos(path[i]), NodePos(path[i + 1]), s / 4f), "●", new Color(1f, 0.3f, 0.8f), 14);
+                        if (HeistUI.Viewport(mapCam, Vector3.Lerp(NodePos(path[i]), NodePos(path[i + 1]), s / 4f), out var dotAt))
+                            HeistUI.Place(routeDots.Next(), dotAt);
             }
+            routeDots.End();
 
-            Mark(Hideout, "★", Color.green, 34);
-            foreach (var p in Police) Mark(p.T.position, "●", p.Stun > 0 ? Color.gray : Color.red, 26);
-            if (ping.HasValue) Mark(ping.Value, "✕", Color.cyan, 30);
-
-            if (Game.ToGUI(mapCam, Car.position, area, out var car))
+            foreach (var p in Police)
             {
-                var old = GUI.matrix;
-                var pivot = car * Game.Scale;
-                GUI.matrix = Matrix4x4.TRS(pivot, Quaternion.Euler(0, 0, Car.eulerAngles.y), Vector3.one)
-                    * Matrix4x4.TRS(-pivot, Quaternion.identity, Vector3.one) * old;
-                Game.Label(car.x, car.y, "▲", Color.yellow, 30, 80);
-                GUI.matrix = old;
+                if (!HeistUI.Viewport(mapCam, p.T.position, out var at)) continue;
+                var mark = policeMarks.Next();
+                if (mark == null) continue;
+                HeistUI.Place(mark, at);
+                var group = mark.GetComponent<CanvasGroup>();
+                if (group != null) group.alpha = p.Stun > 0 ? 0.35f : 1; // 연막에 멈춘 차는 흐리게
+            }
+            policeMarks.End();
+
+            Mark(hud.hideoutMarker, Hideout);
+            HeistUI.Show(hud.pingMarker, ping.HasValue);
+            if (ping.HasValue) Mark(hud.pingMarker, ping.Value);
+            Mark(hud.carMarker, Car.position);
+            if (hud.carMarker != null) hud.carMarker.localRotation = Quaternion.Euler(0, 0, -Car.eulerAngles.y);
+            HeistUI.Place(hud.cursor, mapCursor);
+        }
+
+        void Mark(RectTransform mark, Vector3 world)
+        {
+            bool visible = HeistUI.Viewport(mapCam, world, out var at);
+            HeistUI.Show(mark, visible);
+            if (visible) HeistUI.Place(mark, at);
+        }
+
+        void UpdateRepair()
+        {
+            string mechanics = "";
+            foreach (var m in Mechanics) mechanics += Who(m.Player) + " ";
+            HeistUI.Set(hud.repairTitle, $"수리  {mechanics}");
+            float health = Game.I.CarHealth;
+            HeistUI.Set(hud.carHealth, $"차 상태 {health:0}%");
+            if (hud.carHealth != null) hud.carHealth.color = health < 35 ? Color.red : Color.green;
+
+            for (int i = 0; i < hud.partLabels.Length && i < PartCount; i++)
+            {
+                var label = hud.partLabels[i];
+                if (label == null || !HeistUI.Viewport(repairCam, partViews[i].transform.position + Vector3.up, out var at)) continue;
+                HeistUI.Place(label, at);
+                HeistUI.Set(label, PartNames[i] + (Broken[i] ? "\n고장" : ""));
+                label.color = Broken[i] ? Color.red : Color.white;
             }
 
-            // 커서
-            float x = mapCursor.x * Game.Width / 2, y = Game.Height - mapCursor.y * Game.Height / 2;
-            Game.Fill(new Rect(x - 10, y - 1, 20, 2), Color.white);
-            Game.Fill(new Rect(x - 1, y - 10, 2, 20), Color.white);
+            for (int k = 0; k < hud.gauges.Length; k++)
+            {
+                var gauge = hud.gauges[k];
+                HeistUI.Show(gauge.root, k < Mechanics.Count);
+                HeistUI.Show(gauge.label, k < Mechanics.Count);
+                if (k >= Mechanics.Count) continue;
+                var m = Mechanics[k];
+                var color = BankStage.PlayerColors[m.Player];
+                if (gauge.zone != null)
+                {
+                    gauge.zone.anchorMin = new Vector2(ZoneLo, 0);
+                    gauge.zone.anchorMax = new Vector2(ZoneHi, 1);
+                }
+                if (gauge.needle != null)
+                {
+                    gauge.needle.anchorMin = new Vector2(m.Gauge, 0);
+                    gauge.needle.anchorMax = new Vector2(m.Gauge, 1);
+                    HeistUI.Tint(gauge.needle, color);
+                }
+                HeistUI.Set(gauge.label, $"{Who(m.Player)}: {PartNames[m.Part]} {m.Progress:0}/3");
+                if (gauge.label != null) gauge.label.color = color;
+            }
         }
     }
 }

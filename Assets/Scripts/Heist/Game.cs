@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Heist
 {
@@ -12,7 +13,7 @@ namespace Heist
     {
         public Transform Root;
         public abstract void Tick(float dt);
-        public abstract void DrawGUI();
+        public abstract void UpdateUI();
         public virtual void Dispose() { }
     }
 
@@ -33,6 +34,8 @@ namespace Heist
         public readonly List<ItemType> Items = new List<ItemType>();
         public readonly Role[] Roles = new Role[PlayerInputs.Max];
         public Stage Current;
+        public BankMap BankTemplate;     // 씬에 놓인 BankMap, 없으면 Resources의 프리팹
+        public HeistUI UI;               // 씬에 놓인 HeistUI, 없으면 Resources의 프리팹
 
         static readonly Role[] RoleOrder = { Role.Driver, Role.Map, Role.Attack, Role.Repair, Role.Attack, Role.Repair };
         static readonly string[] RoleNames = { "운전", "지도", "공격", "수리" };
@@ -42,7 +45,7 @@ namespace Heist
         int cursor, roleShift;
         float stickCooldown, menuDelay;
         Camera menuCam;
-        Font font;
+        MenuScreen screen;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot() => new GameObject("HeistGame").AddComponent<Game>();
@@ -62,6 +65,12 @@ namespace Heist
             menuCam.gameObject.AddComponent<AudioListener>();
             menuCam.cullingMask = 0;
             menuCam.depth = -10;
+            BankTemplate = FindFirstObjectByType<BankMap>();
+            if (BankTemplate != null) BankTemplate.gameObject.SetActive(false);
+            else BankTemplate = Resources.Load<BankMap>("BankMap");
+            UI = FindFirstObjectByType<HeistUI>(FindObjectsInactive.Include);
+            if (UI == null) UI = Instantiate(Resources.Load<HeistUI>("UI/HeistUI"));
+            UI.gameObject.SetActive(true);
             ShowLobby();
         }
 
@@ -69,7 +78,11 @@ namespace Heist
         {
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             PlayerInputs.Poll(PlayerCount);
-            if (Current != null) Current.Tick(dt);
+            if (Current != null)
+            {
+                Current.Tick(dt);
+                Current?.UpdateUI(); // Tick 중에 스테이지가 끝날 수 있다
+            }
             else TickMenu(dt);
         }
 
@@ -91,7 +104,15 @@ namespace Heist
                 cursor = (cursor + (y > 0 ? options.Count - 1 : 1)) % options.Count;
                 stickCooldown = 0.25f;
             }
+            MarkSelected();
             if (confirm && menuDelay <= 0) options[cursor].act();
+        }
+
+        void MarkSelected()
+        {
+            if (screen == null || screen.selectedMarks == null) return;
+            for (int i = 0; i < screen.selectedMarks.Length; i++)
+                if (screen.selectedMarks[i] != null) screen.selectedMarks[i].SetActive(i == cursor);
         }
 
         void Menu(Phase phase, string newTitle, string newBody, params (string, Action)[] choices)
@@ -104,6 +125,37 @@ namespace Heist
             options.AddRange(choices);
             cursor = Mathf.Min(cursor, options.Count - 1);
             menuDelay = 0.4f; // 직전 화면의 버튼 연타가 바로 넘어가지 않게
+            ShowScreen();
+        }
+
+        void ShowScreen()
+        {
+            UI.HideAll();
+            screen = UI.Menu(Phase);
+            if (screen == null)
+            {
+                Debug.LogWarning($"HeistUI에 {Phase} 메뉴 화면이 없습니다.");
+                return;
+            }
+            screen.gameObject.SetActive(true);
+            HeistUI.Set(screen.title, title);
+            HeistUI.Set(screen.body, body);
+            for (int i = 0; i < screen.buttons.Length; i++)
+            {
+                var button = screen.buttons[i];
+                if (button == null) continue;
+                button.gameObject.SetActive(i < options.Count);
+                if (i >= options.Count) continue;
+                int index = i;
+                HeistUI.SetChild(button, options[i].label);
+                button.onClick.RemoveAllListeners();
+                button.onClick.AddListener(() =>
+                {
+                    cursor = index;
+                    options[index].act();
+                });
+            }
+            MarkSelected();
         }
 
         void SetStage(Stage stage)
@@ -167,6 +219,7 @@ namespace Heist
             Phase = Phase.Bank;
             CarLoot = 0;
             Heists++;
+            UI.HideAll();
             SetStage(new BankStage(PlayerCount));
         }
 
@@ -205,6 +258,7 @@ namespace Heist
         {
             options.Clear();
             Phase = Phase.Chase;
+            UI.HideAll();
             SetStage(new ChaseStage(PlayerCount));
         }
 
@@ -262,68 +316,6 @@ namespace Heist
                 if (n > 0) parts.Add($"{Tables.Items[t].Name} x{n}");
             }
             return string.Join(", ", parts);
-        }
-
-        // ---------- GUI (1600x900 기준) ----------
-
-        public static float Scale => Screen.height / 900f;
-        public static float Width => Screen.width / Scale;
-        public const float Height = 900f;
-
-        /// <summary>cam이 area(GUI 좌표)에 그려질 때 월드 좌표의 GUI 위치. 화면 밖이면 false.</summary>
-        public static bool ToGUI(Camera cam, Vector3 world, Rect area, out Vector2 gui)
-        {
-            var v = cam.WorldToViewportPoint(world);
-            gui = new Vector2(area.x + v.x * area.width, area.y + (1 - v.y) * area.height);
-            return v.z > 0 && area.Contains(gui);
-        }
-
-        public static void Label(float x, float y, string text, Color color, int size = 20, float w = 400)
-        {
-            var style = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = TextAnchor.MiddleCenter, richText = true };
-            var rect = new Rect(x - w / 2, y - 200, w, 400); // 여러 줄도 잘리지 않게 넉넉히
-            style.normal.textColor = Color.black;
-            GUI.Label(new Rect(rect.x + 2, rect.y + 2, rect.width, rect.height), text, style);
-            style.normal.textColor = color;
-            GUI.Label(rect, text, style);
-        }
-
-        public static void Fill(Rect r, Color c)
-        {
-            var old = GUI.color;
-            GUI.color = c;
-            GUI.DrawTexture(r, Texture2D.whiteTexture);
-            GUI.color = old;
-        }
-
-        void OnGUI()
-        {
-            if (font == null)
-                font = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Arial" }, 20);
-            GUI.skin.font = font;
-            GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1));
-
-            if (Current != null)
-            {
-                Current.DrawGUI();
-                return;
-            }
-
-            float cx = Width / 2;
-            Label(cx, 130, title, Color.white, 48, 1200);
-            Label(cx, 340, body, new Color(0.85f, 0.88f, 0.95f), 22, 1300);
-            var button = new GUIStyle(GUI.skin.button) { fontSize = 24 };
-            for (int i = 0; i < options.Count; i++)
-            {
-                GUI.backgroundColor = i == cursor ? Color.yellow : Color.white;
-                if (GUI.Button(new Rect(cx - 300, 560 + i * 72, 600, 60), options[i].label, button))
-                {
-                    cursor = i;
-                    options[i].act();
-                    break;
-                }
-            }
-            GUI.backgroundColor = Color.white;
         }
     }
 }

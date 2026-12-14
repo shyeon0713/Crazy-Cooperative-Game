@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Heist
 {
@@ -33,6 +34,7 @@ namespace Heist
         float toastTime = 4;
 
         readonly Camera driveCam, attackCam, mapCam, repairCam;
+        readonly ChaseHud hud;
 
         public ChaseStage(int players)
         {
@@ -50,10 +52,13 @@ namespace Heist
             int police = Game.I.HasIntel ? 2 : 3;
             for (int i = 0; i < police; i++) AddPolice();
 
-            driveCam = View("DriveCamera");
-            attackCam = View("AttackCamera");
-            mapCam = View("MapCamera");
-            repairCam = View("RepairCamera");
+            hud = Game.I.UI.chase;
+            HeistUI.Show(hud, true);
+            Canvas.ForceUpdateCanvases(); // 화면 칸의 실제 크기를 알기 위해
+            driveCam = View("DriveCamera", hud.driveView);
+            attackCam = View("AttackCamera", hud.attackView);
+            mapCam = View("MapCamera", hud.mapView);
+            repairCam = View("RepairCamera", hud.repairView);
             attackCam.fieldOfView = 70;
             mapCam.orthographic = true;
             mapCam.backgroundColor = new Color(0.05f, 0.08f, 0.12f);
@@ -61,16 +66,21 @@ namespace Heist
             repairCam.backgroundColor = new Color(0.18f, 0.14f, 0.12f);
 
             SetupRoles(players);
+            SetupHud();
             UpdateCameras(1f);
         }
 
-        // 카메라 viewport 분할은 URP 빌드에서 HUD를 덮어써서, 텍스처에 그린 뒤 GUI로 배치한다.
-        Camera View(string name)
+        // 카메라 viewport 분할은 URP 빌드에서 HUD를 덮어써서, 텍스처에 그린 뒤 RawImage에 보여준다.
+        static Camera View(Transform root, string name, RawImage target)
         {
-            var cam = Build.Cam(Root, name, new Color(0.5f, 0.7f, 0.9f));
-            cam.targetTexture = new RenderTexture(Screen.width / 2, Screen.height / 2, 24);
+            var cam = Build.Cam(root, name, new Color(0.5f, 0.7f, 0.9f));
+            var size = target != null ? target.rectTransform.rect.size * target.canvas.scaleFactor : new Vector2(800, 450);
+            cam.targetTexture = new RenderTexture(Mathf.Max(64, (int)size.x), Mathf.Max(64, (int)size.y), 24);
+            if (target != null) target.texture = cam.targetTexture;
             return cam;
         }
+
+        Camera View(string name, RawImage target) => View(Root, name, target);
 
         public override void Dispose()
         {
@@ -80,6 +90,7 @@ namespace Heist
                 cam.targetTexture = null;
                 Object.Destroy(texture);
             }
+            ClearHud();
         }
 
         void BuildCity()
